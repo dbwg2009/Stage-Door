@@ -24,14 +24,14 @@ On the server, while it has internet (this repo is private, so log in to GitHub 
 with `gh auth login` or a personal access token):
 
 ```bash
-git clone https://github.com/dbwg2009/stage-door.git ~/stagedoor
+git clone https://github.com/dbwg2009/Stage-Door.git ~/stagedoor
 cd ~/stagedoor
 ```
 
 **No internet on the server?** Clone on a laptop, then copy it over:
 
 ```bash
-git clone https://github.com/dbwg2009/stage-door.git stagedoor
+git clone https://github.com/dbwg2009/Stage-Door.git stagedoor
 scp -r stagedoor user@host:~/
 ```
 
