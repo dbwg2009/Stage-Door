@@ -1,4 +1,5 @@
-# Stage Door on mcs-ctrl-pi. Caddy proxies https://stagedoor.mcs.home.arpa to 127.0.0.1:8787.
+# Stage Door: app + sync server in one container. Put a TLS reverse proxy (e.g. Caddy) in front.
+# Settings come from .env (see .env.example).
 services:
   stagedoor:
     build: .
@@ -7,7 +8,7 @@ services:
     restart: unless-stopped
     env_file: .env
     ports:
-      - "127.0.0.1:8787:8787"   # localhost only; Caddy is the way in
+      - "127.0.0.1:${STAGEDOOR_PORT:-8787}:8787"   # localhost only; the reverse proxy is the way in
     volumes:
       - ./data:/data            # SQLite database lives here (back this folder up)
-      - ./public:/app/public:ro # Stage Door front-end files go here
+      - ./public:/app/public:ro # the tablet app

@@ -218,7 +218,7 @@
       <h2>Online sync</h2>
       <p class="hint">Point both stations at the same server URL (normally this page's own address). Scans queue locally when offline and sync automatically when a connection returns.</p>
       <label class="fld">Server URL</label>
-      <input type="url" id="apiUrl" placeholder="https://stagedoor.mcs.home.arpa">
+      <input type="url" id="apiUrl" placeholder="https://stagedoor.example.lan">
       <button class="big ghost" id="saveApi">Save server URL</button>
       <button class="big" id="syncNowBtn">Sync now</button>
       <p class="hint">Server token for this PIN (set once as <code>AUTH_TOKEN</code> in <code>~/stagedoor/.env</code> on the Pi):</p>
@@ -12689,7 +12689,7 @@ async function decState(key,blob){
 }
 
 // ================= app state =================
-// Pi build: the sync server is the same host that serves this page (https://stagedoor.mcs.home.arpa).
+// Self-hosted build: the sync server is the same host that serves this page.
 const DEFAULT_API=location.origin;
 let cryptoKey=null, authToken=null;
 let mem=null; // {deviceId, roster:[], rosterVersion, rosterDirty, events:[], eventIndex(Set built at runtime), queue:[], lastSeq, apiUrl}

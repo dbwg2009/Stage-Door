@@ -1,102 +1,85 @@
-# Stage Door on mcs-ctrl-pi (offline)
+# Stage Door (self-hosted)
 
-An offline port of Stage Door v5: the tablet app (`public/`) and its sync server (the Cloudflare
-Worker `stagedoor-sync` + D1 database `stagedoor`). Same API, same tables, same behaviour; D1 is
-now a SQLite file on the Pi and the app is served from the Pi too. No npm packages, no CDN, and no
-internet needed once the image is built.
+Rehearsal sign-in and fire register for youth theatre: a tablet web app (PIN-locked, works
+offline, syncs between devices) and a small sync server. This is a self-hosted build of
+Stage Door v5 that runs anywhere Docker does, including a Raspberry Pi on a network with no
+internet.
 
-| | Cloudflare | Pi |
+- **Server:** Node 24 with its built-in SQLite. No npm packages, nothing fetched at runtime.
+- **App:** a single `public/index.html` plus service worker; no CDN, fonts or external scripts.
+- **One container** serves both, on `127.0.0.1:8787` by default. Put a TLS reverse proxy in front:
+  the app's PIN encryption needs HTTPS (a browser "secure context").
+
+Throughout, replace:
+
+| Placeholder | Meaning | Example |
 | --- | --- | --- |
-| Runtime | Workers | Node 24 in Docker (`stagedoor` container) |
-| Database | D1 `stagedoor` | `~/stagedoor/data/stagedoor.db` (SQLite, WAL) |
-| KV / R2 | none used | none |
-| App | Cloudflare Pages | `~/stagedoor/public/` (served by the same container) |
-| Secret | `AUTH_TOKEN` | `AUTH_TOKEN` in `~/stagedoor/.env` (derived from the production PIN) |
-| URL | workers.dev | https://stagedoor.mcs.home.arpa (Caddy, `tls internal`) → `127.0.0.1:8787` |
+| `stagedoor.example.lan` | the name tablets will open | `stagedoor.theatre.home.arpa` |
+| `user@host` | SSH login on the server | `pi@showpi` |
+| `8787` | local port (`STAGEDOOR_PORT` in `.env`) | any free port |
 
-Endpoints: `GET /health`, `POST /sync` and `POST /rotate` (Bearer token), and the app at `/`.
-Added on the Pi: 10 wrong tokens from one device in 10 minutes locks that device out for 15 minutes.
+## 1. Get the code
 
-## 1. Copy the folder to the Pi
-
-From your laptop, in the folder where you unpacked `stagedoor-pi.tar.gz`:
+On the server, while it has internet (this repo is private, so log in to GitHub first, e.g.
+with `gh auth login` or a personal access token):
 
 ```bash
-scp stagedoor-pi.tar.gz mcsdrama@mcs-ctrl-pi:~
-ssh mcsdrama@mcs-ctrl-pi
+git clone https://github.com/dbwg2009/stage-door.git ~/stagedoor
+cd ~/stagedoor
 ```
 
-On the Pi:
+**No internet on the server?** Clone on a laptop, then copy it over:
 
 ```bash
-mkdir -p ~/stagedoor && tar -xzf ~/stagedoor-pi.tar.gz -C ~/stagedoor --strip-components=1
+git clone https://github.com/dbwg2009/stage-door.git stagedoor
+scp -r stagedoor user@host:~/
+```
+
+Updating later: `cd ~/stagedoor && git pull && docker compose up -d --build`.
+
+## 2. Configure
+
+```bash
 cd ~/stagedoor
-mkdir -p data && sudo chown -R 1000:1000 data
+mkdir -p data && sudo chown -R 1000:1000 data   # the container runs as uid 1000
 cp .env.example .env
 read -s -p "Production PIN: " PIN; echo
 sed -i "s/^AUTH_TOKEN=.*/AUTH_TOKEN=$(printf 'stagedoor-auth|%s' "$PIN" | sha256sum | cut -d' ' -f1)/" .env
 unset PIN
+nano .env   # optional: change STAGEDOOR_PORT or RETENTION_DAYS
 ```
 
-The app never sends the PIN; it sends `sha256("stagedoor-auth|" + PIN)` as its token, so that is
-what goes in `.env`. Use the same PIN as on Cloudflare if you want the tablets' PIN to stay the
-same. You can check it: unlock the app and the Log tab shows the same token.
-After a **Change PIN** in the app, the new token is stored in the database and `.env` is ignored.
+The app never sends the PIN; it sends `sha256("stagedoor-auth|" + PIN)` as a bearer token, so
+that is what goes in `.env`. Unlock the app and its Log tab shows the same token, if you want
+to check. After a **Change PIN** in the app, the new token is kept in the database and `.env` is
+no longer used.
 
-## 2. Build the image (needs internet once)
+## 3. Build and start
 
-If the Pi can get online (e.g. temporarily on another network):
+Building needs internet once (to pull `node:24-bookworm-slim`):
 
 ```bash
-cd ~/stagedoor && docker compose build
+docker compose up -d --build
+curl -s http://127.0.0.1:8787/health   # {"ok":true}
+docker compose ps                       # STATUS should become (healthy)
 ```
 
-If the Pi never gets online, build on any machine with Docker and internet, then carry it over on USB:
+**Server never online?** Build the image on another machine and carry it over:
 
 ```bash
-docker buildx build --platform linux/arm64 -t stagedoor:local --load .
+docker buildx build --platform linux/arm64 -t stagedoor:local --load .   # arm64 for a Pi
 docker save stagedoor:local | gzip > stagedoor-image.tar.gz
-# on the Pi:
+# on the server:
 gunzip -c stagedoor-image.tar.gz | docker load
-```
-
-## 3. Bring over the data from Cloudflare (optional)
-
-On a machine with internet and Wrangler logged in to your Cloudflare account. This only reads
-from Cloudflare; nothing there is changed.
-
-```bash
-npx wrangler d1 export stagedoor --remote --no-schema --output d1-export.sql
-scp d1-export.sql mcsdrama@mcs-ctrl-pi:~/stagedoor/data/
-```
-
-On the Pi:
-
-```bash
-cd ~/stagedoor
-docker compose run --rm stagedoor node import.mjs /data/d1-export.sql
-```
-
-It prints the event count (expect 608 events, 7–10 July 2026) and the roster version. Safe to re-run.
-Sign-ins older than `RETENTION_DAYS` (365) are pruned on the next sync, as on Cloudflare.
-
-## 4. Start it
-
-```bash
-cd ~/stagedoor
 docker compose up -d
-curl -s http://127.0.0.1:8787/health        # {"ok":true}
-docker compose ps                            # STATUS should say (healthy)
 ```
 
-`restart: unless-stopped` brings it back after a reboot (Docker is enabled at boot).
+`restart: unless-stopped` brings it back after a reboot, as long as Docker starts at boot.
 
-## 5. Caddy
-
-Add this to `/etc/caddy/Caddyfile` beside the Snipe-IT / Companion / Homepage blocks:
+## 4. Reverse proxy (Caddy example)
 
 ```caddy
-stagedoor.mcs.home.arpa {
+stagedoor.example.lan {
 	tls internal
 	reverse_proxy 127.0.0.1:8787
 }
@@ -104,42 +87,72 @@ stagedoor.mcs.home.arpa {
 
 ```bash
 sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
-curl -s https://stagedoor.mcs.home.arpa/health
+curl -s https://stagedoor.example.lan/health
 ```
 
-If Caddy itself runs in Docker rather than on the host, use `reverse_proxy host.docker.internal:8787`
-(with `extra_hosts: ["host.docker.internal:host-gateway"]` on the Caddy service), or put both
-containers on one Docker network and use `reverse_proxy stagedoor:8787`.
+- `tls internal` uses Caddy's own CA. Every tablet must trust that root certificate
+  (on iPad: install the profile, then turn it on in Settings → General → About →
+  Certificate Trust Settings). Use a normal certificate instead if the name is public.
+- If Caddy runs in Docker, proxy to `host.docker.internal:8787` (with
+  `extra_hosts: ["host.docker.internal:host-gateway"]`) or put both containers on one network
+  and use `stagedoor:8787`.
+- The name must resolve to the server on the tablets' network (local DNS or router).
 
-Name resolution: point `stagedoor.mcs.home.arpa` at the Pi wherever the other `*.mcs.home.arpa`
-names are set up. Devices must already trust Caddy's local root CA (the same one Snipe-IT uses).
+## 5. Tablets
 
-## 6. The tablets
+1. Open `https://stagedoor.example.lan` and Add to Home Screen.
+2. Enter the production PIN. It checks it with the server and pulls the roster and log.
+3. Log tab: the Server URL is the page's own address; press **Sync now**.
 
-`public/` is your Stage Door v5 app with three changes: the default server is the page's own
-address (so `https://stagedoor.mcs.home.arpa`), a device that still has a `workers.dev` server
-saved is moved over automatically, and the service worker cache is renamed so tablets fetch the
-new copy. It already had no CDN, font or script links, so it runs fully offline.
+The app uses the address it was loaded from as its server. A device that still has an old
+`*.workers.dev` server saved is moved over automatically. Each address keeps its own local
+data, so sync tablets to the old server before switching.
 
-On each tablet (the iPad must trust Caddy's local root CA first, or the PIN crypto and offline
-mode will not work):
+## Moving from Cloudflare (optional)
 
-1. Open https://stagedoor.mcs.home.arpa and Add to Home Screen.
-2. Enter the production PIN. It checks the PIN with the Pi and pulls the roster and log.
-3. Log tab: Server URL should show `https://stagedoor.mcs.home.arpa`; press Sync now.
+The original ran on a Cloudflare Worker + D1. To bring the data across (read-only on Cloudflare):
 
-This is a new address, so tablets start fresh; anything queued on a tablet that never synced to
-Cloudflare stays on the old `pages.dev` copy. Sync them all online before moving over.
+```bash
+# on a machine with Wrangler logged in
+npx wrangler d1 export <your-d1-name> --remote --no-schema --output d1-export.sql
+scp d1-export.sql user@host:~/stagedoor/data/
+# on the server
+cd ~/stagedoor && docker compose run --rm stagedoor node import.mjs /data/d1-export.sql
+```
 
-No restart needed after changing files in `public/`: it is mounted read-only into the container.
+It prints the number of events imported and the roster version. Safe to re-run.
 
-## Everyday
+## API
+
+| Endpoint | Auth | |
+| --- | --- | --- |
+| `GET /health` | none | `{"ok":true}` |
+| `POST /sync` | Bearer token | push events / roster, pull everything after `lastSeq` |
+| `POST /rotate` | Bearer token | `{"newToken": "<64 hex>"}`, used by Change PIN |
+| `GET /*` | none | the app from `public/` |
+
+Ten wrong tokens from one device within 10 minutes lock that device out for 15 minutes
+(repeats of the same stale token count once). Events older than `RETENTION_DAYS` are deleted
+on each sync.
+
+## Running it
 
 ```bash
 cd ~/stagedoor
-docker compose logs -f                 # live logs
-docker compose restart                 # restart
+docker compose logs -f      # live logs
+docker compose restart
 docker compose stop && tar -czf ~/stagedoor-backup-$(date +%F).tar.gz data && docker compose start   # backup
 ```
 
-Files: `server.mjs` (the server), `import.mjs` (D1 import), `Dockerfile`, `compose.yaml`, `.env.example`.
+`data/`, `.env` and `*.sql` are git-ignored: they hold names, sign-in times and the token.
+
+## Files
+
+`server.mjs` server · `import.mjs` D1 import · `Dockerfile` · `compose.yaml` · `.env.example` ·
+`public/` the app.
+
+## Data protection
+
+Sign-in data is about children. Encryption on the tablets and the retention purge are security
+measures, not full compliance: the school or production company is the data controller, so
+confirm lawful basis and retention with whoever handles data protection.
