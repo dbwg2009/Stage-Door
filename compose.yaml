@@ -1,0 +1,13 @@
+# Stage Door on mcs-ctrl-pi. Caddy proxies https://stagedoor.mcs.home.arpa to 127.0.0.1:8787.
+services:
+  stagedoor:
+    build: .
+    image: stagedoor:local
+    container_name: stagedoor
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:8787:8787"   # localhost only; Caddy is the way in
+    volumes:
+      - ./data:/data            # SQLite database lives here (back this folder up)
+      - ./public:/app/public:ro # Stage Door front-end files go here

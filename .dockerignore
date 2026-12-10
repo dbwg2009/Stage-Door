@@ -1,0 +1,5 @@
+.env
+data
+public
+.git
+*.tar.gz
